@@ -1,0 +1,64 @@
+@import url("https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap");
+
+:root {
+  --akt-blue: #1769aa;
+  --akt-yellow: #f4b323;
+  --akt-green: #2e7d4f;
+  --akt-amber: #b7791f;
+  --akt-ink: #14212e;
+  --akt-muted: #5b6876;
+  --akt-surface: #ffffff;
+  --akt-wash: #eef5fb;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --akt-ink: #e7eef5; --akt-muted: #9fb0c0; --akt-surface: #13202c; --akt-wash: #0c1720;
+    --akt-green: #5fbf86; --akt-amber: #e8b04f; color-scheme: dark;
+  }
+}
+
+.akt-panel {
+  display: grid; grid-template-columns: 17rem 1fr; height: 100%; min-height: 32rem;
+  font-family: "Atkinson Hyperlegible", system-ui, sans-serif; color: var(--akt-ink); background: var(--akt-wash);
+}
+.akt-trips { padding: 1.25rem 1rem; overflow-y: auto; border-right: 1px solid color-mix(in srgb, var(--akt-blue) 18%, transparent); }
+.akt-trips h2 { font-size: 1.125rem; margin: 0 0 1rem; }
+.akt-trips ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.25rem; }
+.akt-trips button {
+  width: 100%; text-align: left; padding: 0.75rem; border: 0; border-radius: 10px; background: transparent;
+  font: inherit; color: inherit; cursor: pointer; display: grid; gap: 0.125rem;
+}
+.akt-trips button span { color: var(--akt-muted); font-size: 0.875rem; }
+.akt-trips button[aria-pressed="true"] { background: var(--akt-surface); box-shadow: inset 4px 0 0 var(--akt-yellow); }
+.akt-trips button:focus-visible, .akt-center:focus-visible { outline: 3px solid var(--akt-blue); outline-offset: 2px; }
+.akt-note { color: var(--akt-muted); font-size: 0.9375rem; line-height: 1.5; }
+
+.akt-view { position: relative; }
+.akt-map { position: absolute; inset: 0; }
+.akt-empty { background: var(--akt-wash); }
+.akt-center {
+  position: absolute; top: 1rem; right: 1rem; padding: 0.5rem 0.875rem; border-radius: 999px; border: 0;
+  background: var(--akt-surface); color: var(--akt-blue); font: inherit; font-weight: 700; cursor: pointer;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.18);
+}
+
+/* The one loud element: a status rail whose colour is the trust level of the position. */
+.akt-status {
+  position: absolute; left: 1rem; right: 1rem; bottom: 1rem; display: flex; flex-wrap: wrap; align-items: baseline;
+  gap: 0.5rem 1.25rem; padding: 0.875rem 1.125rem; background: var(--akt-surface); border-radius: 12px;
+  border-left: 8px solid var(--akt-muted); box-shadow: 0 4px 16px rgb(0 0 0 / 0.16); font-size: 1rem;
+}
+.akt-status strong { font-size: 1.125rem; }
+.akt-status span { color: var(--akt-muted); }
+.akt-status[data-state="live"] { border-left-color: var(--akt-green); }
+.akt-status[data-state="live"] strong { color: var(--akt-green); }
+.akt-status[data-state="delayed"], .akt-status[data-state="stale"] { border-left-color: var(--akt-amber); }
+.akt-status[data-state="delayed"] strong, .akt-status[data-state="stale"] strong { color: var(--akt-amber); }
+.akt-status[data-state="waiting"] { border-left-color: var(--akt-yellow); }
+
+@media (max-width: 720px) {
+  .akt-panel { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+  .akt-trips { border-right: 0; max-height: 12rem; }
+}
+@media (prefers-reduced-motion: reduce) { .akt-status, svg { transition: none !important; } }

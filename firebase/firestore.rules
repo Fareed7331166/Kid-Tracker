@@ -1,0 +1,139 @@
+rules_version = '2';
+
+// Aura Kid Track — Firestore rules (Milestone 1)
+// Model: identity & tenant come ONLY from custom claims set by Cloud Functions
+//   request.auth.token.role      one of SUPER_ADMIN | SCHOOL_ADMIN | TRANSPORT_MANAGER | DRIVER | PARENT | SCHOOL_STAFF
+//   request.auth.token.schoolId  tenant id (absent for SUPER_ADMIN)
+// Privileged state (roles, guardian approval, trips, attendance) is written by Functions only.
+// Anything not matched below is denied.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------- helpers ----------
+    function signedIn() { return request.auth != null; }
+    function role() { return request.auth.token.role; }
+    function isSuper() { return signedIn() && role() == 'SUPER_ADMIN'; }
+    function inSchool(s) { return signedIn() && request.auth.token.schoolId == s; }
+    function isSchoolAdmin(s) { return inSchool(s) && role() == 'SCHOOL_ADMIN'; }
+    function canManageTransport(s) { return inSchool(s) && role() in ['SCHOOL_ADMIN', 'TRANSPORT_MANAGER']; }
+    function isSchoolStaff(s) { return inSchool(s) && role() in ['SCHOOL_ADMIN', 'TRANSPORT_MANAGER', 'SCHOOL_STAFF']; }
+    function isDriver(s) { return inSchool(s) && role() == 'DRIVER'; }
+    function isParent(s) { return inSchool(s) && role() == 'PARENT'; }
+
+    function doc(path) { return get(/databases/$(database)/documents/$(path)); }
+
+    // guardianLinks use a deterministic id: {studentId}_{parentUid}
+    function isApprovedGuardian(studentId) {
+      let path = /databases/$(database)/documents/guardianLinks/$(studentId + '_' + request.auth.uid);
+      return exists(path) && get(path).data.authorizationStatus == 'APPROVED';
+    }
+    // drivers/{uid}: driver doc id == auth uid
+    function myDriver() { return doc('drivers/' + request.auth.uid).data; }
+    function driverOnRoute(routeId) {
+      return exists(/databases/$(database)/documents/drivers/$(request.auth.uid))
+        && myDriver().assignedRouteId == routeId;
+    }
+
+    // tenant id can never move on update
+    function schoolUnchanged() { return request.resource.data.schoolId == resource.data.schoolId; }
+    function onlyChanges(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
+
+    // ---------- collections ----------
+    match /schools/{schoolId} {
+      allow read: if isSuper() || inSchool(schoolId);
+      allow create, delete: if isSuper();
+      allow update: if isSuper()
+        || (isSchoolAdmin(schoolId) && onlyChanges(['name', 'address', 'contactNumber']));
+    }
+
+    match /users/{userId} {
+      allow read: if isSuper()
+        || (signedIn() && request.auth.uid == userId)
+        || isSchoolStaff(resource.data.schoolId);
+      // users can edit their own display fields only; role/schoolId/status are Functions-only
+      allow update: if signedIn() && request.auth.uid == userId && onlyChanges(['name', 'phone']);
+      allow create, delete: if false;
+    }
+
+    match /students/{studentId} {
+      allow read: if isSuper()
+        || isSchoolStaff(resource.data.schoolId)
+        || (isParent(resource.data.schoolId) && isApprovedGuardian(studentId))
+        || (isDriver(resource.data.schoolId) && driverOnRoute(resource.data.routeId));
+      allow create: if isSchoolAdmin(request.resource.data.schoolId)
+        && request.resource.data.keys().hasOnly(['schoolId', 'name', 'className', 'section', 'routeId', 'stopId', 'stopName', 'stopLatitude', 'stopLongitude', 'photoUrl', 'status'])
+        && request.resource.data.name is string && request.resource.data.name.size() > 0;
+      allow update: if canManageTransport(resource.data.schoolId) && schoolUnchanged()
+        && request.resource.data.keys().hasOnly(['schoolId', 'name', 'className', 'section', 'routeId', 'stopId', 'stopName', 'stopLatitude', 'stopLongitude', 'photoUrl', 'status']);
+      allow delete: if false; // soft-delete via status; retention handled server-side
+    }
+
+    // Parent access is granted ONLY by an APPROVED link written by a Function.
+    match /guardianLinks/{linkId} {
+      allow read: if isSuper()
+        || isSchoolStaff(resource.data.schoolId)
+        || (signedIn() && resource.data.parentId == request.auth.uid);
+      allow write: if false;
+    }
+
+    match /drivers/{driverId} {
+      allow read: if isSuper() || isSchoolStaff(resource.data.schoolId)
+        || (signedIn() && request.auth.uid == driverId);
+      // created by createSchoolUser, assigned by assignDriver
+      allow write: if false;
+    }
+
+    match /vehicles/{vehicleId} {
+      allow read: if isSuper() || isSchoolStaff(resource.data.schoolId)
+        || (isDriver(resource.data.schoolId) && resource.data.driverId == request.auth.uid);
+      // driverId is set only by assignDriver
+      allow create: if canManageTransport(request.resource.data.schoolId)
+        && request.resource.data.get('driverId', null) == null;
+      allow update: if canManageTransport(resource.data.schoolId) && schoolUnchanged()
+        && request.resource.data.get('driverId', null) == resource.data.get('driverId', null);
+      allow delete: if false;
+    }
+
+    match /routes/{routeId} {
+      allow read: if isSuper() || isSchoolStaff(resource.data.schoolId)
+        || (isDriver(resource.data.schoolId) && driverOnRoute(routeId));
+      allow create: if canManageTransport(request.resource.data.schoolId);
+      allow update: if canManageTransport(resource.data.schoolId) && schoolUnchanged();
+      allow delete: if false;
+    }
+
+    match /stops/{stopId} {
+      allow read: if isSuper() || isSchoolStaff(resource.data.schoolId)
+        || (isDriver(resource.data.schoolId) && driverOnRoute(resource.data.routeId));
+      allow create: if canManageTransport(request.resource.data.schoolId)
+        && request.resource.data.latitude is number && request.resource.data.latitude >= -90 && request.resource.data.latitude <= 90
+        && request.resource.data.longitude is number && request.resource.data.longitude >= -180 && request.resource.data.longitude <= 180;
+      allow update: if canManageTransport(resource.data.schoolId) && schoolUnchanged();
+      allow delete: if canManageTransport(resource.data.schoolId);
+    }
+
+    // Trip state transitions go through startTrip/endTrip Functions.
+    // audienceParentIds is filled by the Function from APPROVED guardian links at trip start.
+    match /trips/{tripId} {
+      allow read: if isSuper() || isSchoolStaff(resource.data.schoolId)
+        || (isDriver(resource.data.schoolId) && resource.data.driverId == request.auth.uid)
+        || (isParent(resource.data.schoolId) && request.auth.uid in resource.data.audienceParentIds);
+      allow write: if false;
+    }
+
+    // Attendance doc id == idempotencyKey, written by a Function only.
+    match /attendance/{attendanceId} {
+      allow read: if isSuper() || isSchoolStaff(resource.data.schoolId)
+        || (isDriver(resource.data.schoolId) && resource.data.recordedBy == request.auth.uid)
+        || (isParent(resource.data.schoolId) && isApprovedGuardian(resource.data.studentId));
+      allow write: if false;
+    }
+
+    match /notificationEvents/{eventId} {
+      allow read: if signedIn() && resource.data.userId == request.auth.uid;
+      allow update: if signedIn() && resource.data.userId == request.auth.uid
+        && onlyChanges(['readAt']) && request.resource.data.readAt == request.time;
+      allow create, delete: if false;
+    }
+  }
+}
